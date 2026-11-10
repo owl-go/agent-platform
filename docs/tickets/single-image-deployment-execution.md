@@ -212,3 +212,9 @@ AC-REG-2：新增配置测试先红（2 个缺失装配用例），随后覆盖�
 线上先确认活动执行为 0 并开启维护，停止 app，建立 `/srv/agent-platform/backups/before-registration-dd94a66` 完整冷备份及 Compose/env 恢复点，再固定 AMD64 RepoDigest 启动；备份 SHA-256 校验通过，未演练数据恢复。真实 HTTPS 管理员登录和只读接口返回 registration available=true、五引擎可用、User/Admin 目录各 20；匿名管理员接口 401，公网微信 JWKS 200。Keycloak 服务账号窄权限与两个 admin-only marker 均实测为 true；registration_settings 仍为 0 行。新 Broker 文件权限 0600；完整 state.json 与冷备份逐字段相等，管理员凭据、公开 Origin 和 Runtime 设置保持原值，production/runsc 未降级，服务 healthy、restart=0、维护已解除。原站从服务器本地 SNI 检查为 200，本机直连其域名 TLS reset，未将后者记为外网可用，也未更改原站配置。
 
 用户明确选择自行在后台填写公众号配置，不迁移其他部署的 Secret。当前已恢复“账号管理 → 注册方式”配置能力，两个供应商入口仍关闭；保存并开放后才会在登录页显示。没有填写虚构公众号凭据、调用真实供应商、发送消息或扫码，没有真实用户浏览器/手机登录验收；完整 Production Conformance、真实供应商配置/回调握手和手机首次/返回登录仍未验证。
+
+### 2026-11-10：切换正式域名与微信登录回调
+
+- **AC-DOMAIN-1 / G-DEPLOY**：域名 HTTP 原因是 Nginx 显式返回 503，已改为 301 到同域 HTTPS。随后按用户要求将 `PUBLIC_URL` 和 HTTPS 反向代理切换到 `https://agent.shunyuit.cloud`，域名直接服务，旧 IP 入口重定向到域名并保留路径和查询参数。外网直连首页、`/sessions`、`/admin/users` 和 `/api/readyz` 均为 200，无 IP 跳转；Keycloak issuer、授权、Token、JWKS、浏览器登录和登出回调均使用域名。真实管理员 PKCE 登录及认证 API 检查通过，原 IP 的浏览器需在域名重新登录。
+- **AC-DOMAIN-2 / G-DEPLOY**：管理员 API 返回微信回调 `https://agent.shunyuit.cloud/api/v1/registration/wechat_official/callback`，公网 GET/POST 均直接到达回调并返回 `403 registration_disabled`；匿名管理员 API 为 401。切换前注册配置为零条，公众号配置仍由用户填写，尚未在微信公众平台登记新 URL，也未验证真实回调握手和扫码登录。
+- 切换前活动执行为零。冷备份 `/srv/agent-platform/backups/before-domain-20261110-Cwku8t3C` 的归档 SHA-256 校验通过，另存旧 Nginx、Compose、环境配置；未执行数据恢复演练。原产品 RepoDigest 和数据卷继续使用，系统与 Broker 密钥文件校验值不变。应用 healthy、RestartCount 0，`production/runsc` 及五引擎、20 个连接器可用；原站本机 SNI 检查 200。`bash -n`、`nginx -t`、`docker compose config --quiet` 和 `make deploy-test` 通过。本次为运行配置切换，未重建镜像。
