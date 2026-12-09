@@ -3,6 +3,7 @@ package platformconfig
 import (
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"agent-platform/backend/internal/sandbox"
 
 	"gopkg.in/yaml.v3"
 )
@@ -81,6 +84,7 @@ type SecurityConfig struct {
 type AuthenticationConfig struct {
 	Mode              string   `yaml:"mode"`
 	Issuer            string   `yaml:"issuer"`
+	InternalBaseURL   string   `yaml:"internal_base_url"`
 	Audience          string   `yaml:"audience"`
 	ClientID          string   `yaml:"client_id"`
 	RedirectURI       string   `yaml:"redirect_uri"`
@@ -98,6 +102,7 @@ type APIConfig struct {
 }
 
 type WorkerConfig struct {
+	RuntimeNamespace   string                         `yaml:"runtime_namespace"`
 	ManagementAddress  string                         `yaml:"management_address"`
 	ShutdownTimeout    Duration                       `yaml:"shutdown_timeout"`
 	PollInterval       Duration                       `yaml:"poll_interval"`
@@ -150,6 +155,7 @@ type ObjectStoreConfig struct {
 }
 
 type SandboxConfig struct {
+	Profile                string   `yaml:"profile"`
 	Runtime                string   `yaml:"runtime"`
 	EgressNetwork          string   `yaml:"egress_network"`
 	EgressSubnet           string   `yaml:"egress_subnet"`
@@ -260,6 +266,16 @@ func expandEnvironment(config *Config) error {
 }
 
 func (config Config) ValidateAPI() error {
+	if config.Sandbox.Profile == sandbox.LocalProfile {
+		if err := sandbox.ValidateExecutionProfile(config.Sandbox.Profile, config.Sandbox.Runtime); err != nil {
+			return err
+		}
+		host, _, err := net.SplitHostPort(config.API.Address)
+		address, parseErr := netip.ParseAddr(host)
+		if err != nil || parseErr != nil || !address.IsLoopback() {
+			return fmt.Errorf("local API must bind to a loopback address")
+		}
+	}
 	if err := config.validateShared(); err != nil {
 		return err
 	}
@@ -308,6 +324,13 @@ func (config AccountsConfig) Validate() error {
 }
 
 func (config AuthenticationConfig) Validate() error {
+	if config.InternalBaseURL != "" {
+		internal, err := url.Parse(config.InternalBaseURL)
+		address, parseErr := netip.ParseAddr(internalHostname(internal))
+		if err != nil || parseErr != nil || !address.IsLoopback() || internal.Scheme != "http" || internal.User != nil || internal.Path != "" || internal.RawQuery != "" || internal.Fragment != "" {
+			return fmt.Errorf("authentication.internal_base_url must be an HTTP loopback origin")
+		}
+	}
 	switch config.Mode {
 	case "deny_all":
 		return nil
@@ -352,6 +375,13 @@ func (config AuthenticationConfig) Validate() error {
 	return nil
 }
 
+func internalHostname(value *url.URL) string {
+	if value == nil {
+		return ""
+	}
+	return value.Hostname()
+}
+
 func validateHTTPSURL(field, value string, allowLoopbackHTTP bool) error {
 	parsed, err := url.ParseRequestURI(strings.TrimSpace(value))
 	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
@@ -371,8 +401,11 @@ func (config Config) ValidateWorker() error {
 	if err := config.validateShared(); err != nil {
 		return err
 	}
-	if config.Sandbox.Runtime != "runsc" {
-		return fmt.Errorf("sandbox.runtime must be runsc")
+	if err := sandbox.ValidateExecutionProfile(config.Sandbox.Profile, config.Sandbox.Runtime); err != nil {
+		return err
+	}
+	if config.Sandbox.Profile == sandbox.LocalProfile && (config.Worker.CLIBuilder.Enabled || config.MessageChannels.Enabled) {
+		return fmt.Errorf("local sandbox does not support CLI Builder or Message Channels")
 	}
 	if config.Sandbox.EgressNetwork == "" {
 		return fmt.Errorf("sandbox.egress_network is required")
@@ -418,7 +451,7 @@ func (config Config) ValidateWorker() error {
 		if name != "claude" && name != "codex" && name != "hermes" && name != "openclaw" && name != "pi" {
 			return fmt.Errorf("worker.runtimes contains unsupported Runtime %q", name)
 		}
-		if runtime.Available && (!immutableImageDigest.MatchString(runtime.ImageDigest) || strings.TrimSpace(runtime.CLIVersion) == "") {
+		if runtime.Available && (!sandbox.ValidExecutionImage(config.Sandbox.Profile, runtime.ImageDigest) || strings.TrimSpace(runtime.CLIVersion) == "") {
 			return fmt.Errorf("available Runtime %q requires an immutable image digest and CLI version", name)
 		}
 	}

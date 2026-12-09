@@ -62,6 +62,35 @@ async function openConnectionEditor(api: PlatformApi) {
 }
 
 describe("SettingsPage model provider feedback", () => {
+  it("blocks default submission when the selected Runtime is unavailable", async () => {
+    const api = apiStub();
+    api.listRuntimeEngines = vi.fn(async () => [{ name: "codex" as const, available: false, native_resume: false, cli_version: "0.147.0" }]);
+    api.getPlatformExecutionDefault = vi.fn(async () => ({ runtime_engine: "codex" as const, provider_model_id: "model", updated_by_user_id: "user-1", version: 1, updated_at: "2026-10-18T00:00:00Z" }));
+    api.setPlatformExecutionDefault = vi.fn();
+    const wrapper = mount(SettingsPage, { global: { plugins: [createAppI18n({ getItem: () => "zh-CN" }, "zh-CN")], provide: { [platformApiKey as symbol]: api, [authContextKey as symbol]: authContext(true) } } });
+    await flushPromises();
+    await wrapper.findAll(".settings-nav button")[1]!.trigger("click");
+    const card = wrapper.get(".platform-default-card");
+    expect(card.get('option[value="codex"]').text()).toContain("不可用");
+    expect(card.get('button[type="submit"]').attributes("disabled")).toBeDefined();
+    expect(card.text()).toContain("无需验证 Run");
+    await card.trigger("submit");
+    expect(api.setPlatformExecutionDefault).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("saves the optional team admission budget in Credits and explains the final charge", async () => {
+    const api = apiStub();
+    api.updateSettings = vi.fn(async (settings) => ({ ...settings, version: 2 }));
+    const wrapper = mount(SettingsPage, { global: { plugins: [createAppI18n({ getItem: () => "zh-CN" }, "zh-CN")], provide: { [platformApiKey as symbol]: api, [authContextKey as symbol]: authContext(false) } } });
+    await flushPromises();
+    await wrapper.get('input[aria-label="专家团响应准入预算（Credits）"]').setValue("1.50");
+    expect(wrapper.text()).toContain("最后一次调用的实际费用可能超出剩余预算");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(api.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ team_credit_budget_hundredths: 150 }));
+    wrapper.unmount();
+  });
   it.each(["verified", "unverified"] as const)("offers models from a %s provider and excludes incompatible models from the enterprise default", async (verificationStatus) => {
     const providerConnection: ModelProviderConnection = { ...connection, verification_status: verificationStatus, models: [
       { id: "model-verified", connection_id: connection.id, model_id: "verified", display_name: "Verified", available: true, manually_added: false, compatibility: [{ runtime_engine: "codex", status: "verified" }] },
@@ -179,6 +208,17 @@ describe("SettingsPage model provider feedback", () => {
     wrapper.unmount();
   });
 
+  it("shows the specific duplicate name error and keeps the form open", async () => {
+    const api = apiStub();
+    api.updateModelProviderConnection = vi.fn(async () => { throw new ApiError("conflict", 409, "model_provider_name_conflict"); });
+    const wrapper = await openConnectionEditor(api);
+    await wrapper.get(".modal-card").trigger("submit");
+    await flushPromises();
+    expect(wrapper.get('.app-toast.error[role="alert"]').text()).toContain("供应商名称已存在");
+    expect(wrapper.find(".modal-layer").exists()).toBe(true);
+    wrapper.unmount();
+  });
+
   it("adds a model with one model field", async () => {
     const api = apiStub();
     api.createProviderModel = vi.fn(async (_connectionID, input) => ({ id: "model-1", connection_id: connection.id, model_id: input.model_id, display_name: input.model_id, available: true, manually_added: true, compatibility: [] }));
@@ -214,7 +254,7 @@ describe("SettingsPage model provider feedback", () => {
     wrapper.unmount();
   });
 
-  it("uses the localized Runtime Engine labels and omits OpenClaw", async () => {
+  it("shows every Runtime Engine and preserves OpenClaw settings on save", async () => {
     const api = apiStub();
     api.getSettings = vi.fn(async (): Promise<PersonalSettings> => ({
       personality: "direct_efficient",
@@ -243,14 +283,17 @@ describe("SettingsPage model provider feedback", () => {
 
     expect(wrapper.get(".form-grid > label:not(.enterprise-default-toggle)").text()).toContain("运行引擎");
     expect(wrapper.get(".runtime-defaults legend").text()).toBe("各运行引擎默认模型");
-    expect(wrapper.find('option[value="openclaw"]').exists()).toBe(false);
-    expect(wrapper.text()).not.toContain("OpenClaw");
+    expect(wrapper.find('option[value="openclaw"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain("OpenClaw");
 
     await wrapper.get("form").trigger("submit");
     await flushPromises();
     expect(api.updateSettings).toHaveBeenCalledWith(expect.objectContaining({
-      default_runtime_engine: "codex",
-      runtime_model_defaults: [{ runtime_engine: "codex", provider_model_id: "model-codex" }],
+      default_runtime_engine: "openclaw",
+      runtime_model_defaults: [
+        { runtime_engine: "openclaw", provider_model_id: "model-openclaw" },
+        { runtime_engine: "codex", provider_model_id: "model-codex" },
+      ],
     }));
     wrapper.unmount();
   });

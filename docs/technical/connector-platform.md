@@ -1,5 +1,9 @@
 # Connector Platform Contract
 
+## 默认目录开放
+
+按 [ADR-0050](../adr/0050-default-enabled-engines-and-connectors.md)，整合安装默认自动开放全部内置连接器。生产 Worker 对受管理的固定 CLI bundle 在当前配置的 runsc RepoDigest 下进行无网络、无凭据启动验证，结果按 bundle、RepoDigest、架构写入独立生产表。API/Worker 使用当前安装的验证目标，不重写不可变包的历史声明。全部目标通过后只恢复仍有首次初始化标记的默认 Publication；明确管理员停用、私人包和 User 授权不变。MCP 维持既有默认分发与各自账号授权流程。启动证明不是实际外部业务调用证明。
+
 The legal-compliance catalog includes two independent remote MCP packages: `pkulaw` and `mindbye`. PKULaw's current revision connects only the official statute semantic-search endpoint; the provider's separately addressed case and citation services are outside that revision. Its console-issued Token uses the existing provided-credentials flow and `MCP_BEARER_TOKEN` Runtime mapping, with a masked entry form and bounded server-side shape validation. The compatibility metadata uses `auth_mode: oauth`; it does not claim a browser OAuth protocol. Mindbye's public contract-review MCP needs no account credentials and exposes upload preparation, asynchronous submission, and result polling. Its Skill uses discovered tool names and retains the original task ID during retries. Both brand images and catalog categories are platform projections; packages and User grants retain the existing immutable revision and private authorization boundaries. Package parsing and tool discovery do not establish successful legal queries or completed contract reviews. Build and verification instructions are in `scripts/connectors/legal/README.md`.
 
 ## Modao CLI bridge (package 0.1.1)
@@ -161,6 +165,26 @@ The package has 28 reviewed business leaves and four diagnostics. All file proce
 On 2026-10-01, integrated main_temp `42b5888` deployed API/Worker/Web release `camscanner-42b5888`. Revision `7a2f4685-7ea7-4b71-8d97-067ecc7c46e6` (1.1.8, normalized package SHA-256 `12879d44e32adbd42011fcfe8b2d93e30f6f271f71310ef780c05acd32f36c23`) was published with bundle `576b7ad82532b97460d460c2a5e086b9d6f7bc0c12fb0be94c364292ddc98053` × unchanged Runtime `sha256:e4e3a508e82f296dd8dce1e40db0ddda639bc2a44bb1b45439cedce63ae12d0b` production Worker Linux + runsc Conformance. Five credential/protocol fixtures using the original pinned Linux binary also passed in the same isolated Runtime; strict header/route fixtures cover headless code, poll, renewal, encrypted-store compatibility, directory reads and suppression of native proactive renewal. Final ZIP Parse, three Python integrity tests, targeted and full Go tests/build, 431 integrated frontend tests, typecheck/build and Runtime/CLI Builder image smoke passed. Repeat publication reused the same Revision. Administrator and owner User-facing catalog APIs each returned one formal entry with no temporary Definition; online Playwright observed the loaded official 48×48 brand icon and installed unauthorized Connect button opening the fixed official CamScanner page. Installation `93a168dd-4ab1-4997-a0b9-2eda4a2d021b` remains active and unauthorized on this Revision. The official page requested phone binding; no phone/SMS submission or business API operation was performed. Real account completion, OCR/conversion/cloud operations and CDN downloads remain unverified; full model Runtime Production Conformance was not executed. Non-secret publication/catalog records are retained under ignored `outputs/camscanner/evidence`.
 
 ## GitHub CLI package
+
+Package revision 0.1.1 retains the reviewed native binaries and launcher and
+increases the declared process limit from 32 to 64. The same limits and new
+version are embedded in bundle metadata, producing a new SHA-256 so historical
+32-process revisions cannot reuse the new proof. On game Linux + runsc,
+the Node launcher could start but spawning the unchanged native `gh` failed
+with `ENOMEM` at 32; changing only that limit to 64 passed the diagnostic with
+the same 512 MiB memory cap. The new revision must pass normal Worker startup
+Conformance under its declared limits before becoming available. This does not
+grant a GitHub account or establish business API success.
+
+On 2026-11-03, the game Worker passed the normal production/runsc startup
+check for 0.1.1 bundle `62c413457f6af358fd1db18165fd1112de34c525c1261d49b475750bd93690cf`
+with Runtime `sha256:a3f1a38d8af2b34418b29c4b95aaa0f384b878d4f840448cace4866a4052a63c`
+on amd64 and automatically restored its managed Publication. The historical
+32-process bundle was not marked passed. The deployment's User and Administrator
+catalogs each contained all 20 available starters. Separate fresh ARM64 and
+emulated AMD64 local/runc images also reached all 20 through automatic checks;
+neither these checks nor publication authorizes an external account. Detailed
+release and remaining evidence are in the [deployment record](../tickets/single-image-deployment-execution.md).
 
 The `github` source packages official `gh` 2.102.0 (commit `fc4b137cdef0a6bd28fd461b7cf9c84a5812a8cd`), two SHA-256-pinned Linux binaries, a reviewed Node launcher, the MIT license, and all 237 official manual navigation pages read on 2026-10-02. `scripts/connectors/github/coverage.md` maps each page to a reviewed capability or its exclusion. The immutable policy permits 113 remote business command prefixes plus help/version; all mutations require one-use approval. Runtime Conformance only verifies the exact bundle can start and is distinct from account-level API validation.
 

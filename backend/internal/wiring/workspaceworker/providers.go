@@ -26,6 +26,7 @@ import (
 	"agent-platform/backend/internal/knowledgebase/retrieval"
 	"agent-platform/backend/internal/objectstore"
 	"agent-platform/backend/internal/platformconfig"
+	"agent-platform/backend/internal/sandbox"
 	"agent-platform/backend/internal/secretcrypto"
 	workerserver "agent-platform/backend/internal/server/worker"
 	aicreationwiring "agent-platform/backend/internal/wiring/aicreation"
@@ -43,15 +44,16 @@ func NewWarmManager(config platformconfig.Config) (*containerprocess.WarmManager
 }
 
 type Worker struct {
-	ingestion            *ingestion.Processor
-	legacy               *ingestion.LegacyProcessor
-	knowledgeProvider    *ragflow.Client
-	knowledgeSources     func(context.Context) (bool, error)
-	workspace            *workspaceapplication.Worker
-	aicreation           *aicreationapplication.Service
-	channels             *workspaceapplication.MessageChannels
-	channelConnections   *workspaceapplication.ChannelConnections
-	authorizationRenewal *workspaceapplication.ConnectorAuthorizationRenewal
+	connectorVerification func(context.Context) (bool, error)
+	ingestion             *ingestion.Processor
+	legacy                *ingestion.LegacyProcessor
+	knowledgeProvider     *ragflow.Client
+	knowledgeSources      func(context.Context) (bool, error)
+	workspace             *workspaceapplication.Worker
+	aicreation            *aicreationapplication.Service
+	channels              *workspaceapplication.MessageChannels
+	channelConnections    *workspaceapplication.ChannelConnections
+	authorizationRenewal  *workspaceapplication.ConnectorAuthorizationRenewal
 }
 
 func (worker *Worker) ProcessNext(ctx context.Context) (bool, error) {
@@ -98,6 +100,15 @@ func NewWorker(database *gormdb.Database, config platformconfig.Config, objects 
 	}
 	creditsRepository := creditsrepo.New(database.ORM())
 	repository := workspacerepo.New(database.ORM(), creditsRepository)
+	var images []string
+	for _, runtime := range config.Worker.Runtimes {
+		if runtime.Available {
+			images = append(images, runtime.ImageDigest)
+		}
+	}
+	if err := repository.ConfigureConnectorExecution(config.Sandbox.Profile, config.Sandbox.Runtime, images); err != nil {
+		return nil, err
+	}
 	if err := repository.EnsureDefaultResources(context.Background(), objects); err != nil {
 		return nil, err
 	}
@@ -105,15 +116,17 @@ func NewWorker(database *gormdb.Database, config platformconfig.Config, objects 
 	if err != nil {
 		return nil, err
 	}
-	egress, err := cliconnector.NewUnixEgressGate(cliconnector.UnixEgressConfig{
-		SocketPath: config.Sandbox.EgressControllerSocket, EgressNetwork: config.Sandbox.EgressNetwork,
-		NetworkCIDR: config.Sandbox.EgressSubnet, ResolverAddresses: config.Sandbox.ResolverAddresses,
-	}, nil)
-	if err != nil {
-		return nil, err
-	}
-	if err := executor.EnableCLIConnectors(egress); err != nil {
-		return nil, err
+	if config.Sandbox.Profile != sandbox.LocalProfile {
+		egress, err := cliconnector.NewUnixEgressGate(cliconnector.UnixEgressConfig{
+			SocketPath: config.Sandbox.EgressControllerSocket, EgressNetwork: config.Sandbox.EgressNetwork,
+			NetworkCIDR: config.Sandbox.EgressSubnet, ResolverAddresses: config.Sandbox.ResolverAddresses,
+		}, nil)
+		if err != nil {
+			return nil, err
+		}
+		if err := executor.EnableCLIConnectors(egress); err != nil {
+			return nil, err
+		}
 	}
 	if err := executor.EnableCLIApprovals(repository); err != nil {
 		return nil, err
@@ -149,6 +162,54 @@ func NewWorker(database *gormdb.Database, config platformconfig.Config, objects 
 		return nil, err
 	}
 	worker := &Worker{workspace: workspaceWorker, aicreation: aicreation}
+	if config.Sandbox.Profile == sandbox.LocalProfile && len(images) > 0 {
+		runtimeImages := make(map[string]string)
+		for _, image := range images {
+			runtimeImages[image] = image
+		}
+		suite, err := cliconnector.NewDockerConformance(cliconnector.DockerConformanceConfig{Profile: sandbox.LocalProfile, DockerCommand: "docker", Runtime: "runc", TempRoot: filepath.Join(config.Worker.CredentialTempRoot, "local-cli-conformance"), RuntimeImages: runtimeImages, UID: config.Worker.SandboxUID, GID: config.Worker.SandboxGID, Timeout: 30 * time.Second}, nil)
+		if err != nil {
+			return nil, err
+		}
+		store, err := cliconnector.NewArtifactStore(objects)
+		if err != nil {
+			return nil, err
+		}
+		worker.connectorVerification = func(ctx context.Context) (bool, error) {
+			worked, err := repository.VerifyNextLocalConnector(ctx, store, suite)
+			if err != nil && ctx.Err() == nil {
+				logger.Warn("local Connector verification failed; unavailable and will retry")
+				return worked, nil
+			}
+			return worked, err
+		}
+	}
+	if config.Sandbox.Profile != sandbox.LocalProfile && len(images) > 0 {
+		runtimeImages := make(map[string]string)
+		for _, image := range images {
+			digest, err := sandbox.ExecutionImageDigest(config.Sandbox.Profile, image)
+			if err != nil {
+				return nil, err
+			}
+			runtimeImages[digest] = image
+		}
+		suite, err := cliconnector.NewDockerConformance(cliconnector.DockerConformanceConfig{Profile: config.Sandbox.Profile, DockerCommand: "docker", Runtime: config.Sandbox.Runtime, TempRoot: filepath.Join(config.Worker.CredentialTempRoot, "production-cli-conformance"), RuntimeImages: runtimeImages, UID: config.Worker.SandboxUID, GID: config.Worker.SandboxGID, Timeout: 30 * time.Second}, nil)
+		if err != nil {
+			return nil, err
+		}
+		store, err := cliconnector.NewArtifactStore(objects)
+		if err != nil {
+			return nil, err
+		}
+		worker.connectorVerification = func(ctx context.Context) (bool, error) {
+			worked, err := repository.VerifyNextProductionConnector(ctx, store, suite)
+			if err != nil && ctx.Err() == nil {
+				logger.Warn("production Connector verification failed; unavailable and will retry")
+				return worked, nil
+			}
+			return worked, err
+		}
+	}
 	provider, err := knowledgewiring.NewProvider(config, repository)
 	if err != nil {
 		return nil, err
@@ -317,6 +378,13 @@ func NewServers(database *gormdb.Database, worker *Worker, warm *containerproces
 		return nil, err
 	}
 	servers := make([]transport.Server, 0, len(loops)+3)
+	if worker.connectorVerification != nil {
+		loop, err := workerserver.NewLoopWithState("connector-verification", 2*time.Second, worker.connectorVerification, state)
+		if err != nil {
+			return nil, err
+		}
+		servers = append(servers, loop)
+	}
 	for _, loop := range loops {
 		servers = append(servers, loop)
 	}

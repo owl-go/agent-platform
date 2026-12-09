@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -46,6 +47,14 @@ func (repository *Repository) HasConnectorBundleRuntimeConformance(ctx context.C
 		return false, fmt.Errorf("%w: Connector conformance identity is invalid", domain.ErrInvalid)
 	}
 	var count int64
+	if !repository.localConnectorProfile {
+		if err := repository.db.WithContext(ctx).Table("production_cli_connector_conformance").Where("bundle_sha256=? AND runtime_repo_digest=? AND worker_architecture=? AND passed=true", bundleSHA256, runtimeDigest, runtime.GOARCH).Count(&count).Error; err != nil {
+			return false, fmt.Errorf("read production Connector Conformance: %w", err)
+		}
+		if count > 0 {
+			return true, nil
+		}
+	}
 	err := repository.db.WithContext(ctx).Table("cli_connector_conformance").
 		Where("bundle_sha256 = ? AND runtime_repo_digest = ? AND passed = true", bundleSHA256, runtimeDigest).
 		Count(&count).Error
@@ -104,7 +113,7 @@ func (repository *Repository) PublishConnectorRevision(ctx context.Context, admi
 		}
 		result := tx.Model(&connectorPublicationRecord{}).
 			Where("package_source = ? AND version = ?", row.PackageSource, row.Version).
-			Updates(map[string]any{"active_revision_id": revision.ID, "state": string(domain.ConnectorPublicationAvailable), "administrator_user_id": administratorID, "version": gorm.Expr("version + 1"), "updated_at": gorm.Expr("now()")})
+			Updates(map[string]any{"local_activation_pending": false, "active_revision_id": revision.ID, "state": string(domain.ConnectorPublicationAvailable), "administrator_user_id": administratorID, "version": gorm.Expr("version + 1"), "updated_at": gorm.Expr("now()")})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -126,7 +135,7 @@ func (repository *Repository) SetConnectorPublicationState(ctx context.Context, 
 	var row connectorPublicationRecord
 	result := repository.db.WithContext(ctx).Model(&connectorPublicationRecord{}).
 		Where("package_source = ? AND version = ?", packageSource, expectedVersion).
-		Updates(map[string]any{"state": string(state), "administrator_user_id": administratorID, "version": gorm.Expr("version + 1"), "updated_at": gorm.Expr("now()")})
+		Updates(map[string]any{"local_activation_pending": false, "state": string(state), "administrator_user_id": administratorID, "version": gorm.Expr("version + 1"), "updated_at": gorm.Expr("now()")})
 	if result.Error != nil {
 		return domain.ConnectorPublication{}, fmt.Errorf("set Connector Publication state: %w", result.Error)
 	}

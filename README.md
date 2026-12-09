@@ -2,7 +2,54 @@
 
 个人 AI 工作台：在私有对话中提问，把重复任务保存为工作流，复用 Expert、Skill 和 Connector。管理员集中配置账号、模型与 Credits。
 
-## 部署
+## Docker Compose 安装部署
+
+产品与 Runtime 分别发布：`haozhi152/agent-platform` 只包含 Web 入口和后端控制服务，`haozhi152/agent-platform-runtime` 包含 Claude Code、Codex、Hermes、OpenClaw 与 PI Agent。Compose 会先准备 Runtime 镜像，再启动产品服务。
+
+```bash
+docker compose -f deploy/all-in-one/compose.yaml pull
+docker compose -f deploy/all-in-one/compose.yaml up -d
+docker compose -f deploy/all-in-one/compose.yaml ps
+```
+
+等待 `app` healthy 后打开 `http://localhost:8080`，首次自动创建管理员 **`admin / admin123`**。重启不重置账号、数据或密码；首次安装可用 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 覆盖默认值。弱默认密码只用于环回地址，公开 HTTPS 部署必须设置强密码。Docker Socket 只交给受信任控制服务，Runtime 不会挂载它。
+
+两个仓库的 `latest` 都会自动选择 ARM64/AMD64；也可明确使用架构 Tag。完整 Compose、端口/域名、持久化、源码构建与生产 `runsc` 要求见[Docker Compose 部署](deploy/all-in-one/README.md)。
+
+## 源码部署
+
+只安装 Git 和 Docker，就可以从源码分别构建产品与 Runtime 镜像：
+
+```bash
+git clone https://github.com/owl-go/agent-platform.git
+cd agent-platform
+git checkout main_temp
+make image-build
+```
+
+用 Compose 启动时设置 `IMAGE_TAG=local` 和 `RUNTIME_IMAGE=haozhi152/agent-platform-runtime:local`。默认构建本机架构；显式架构构建及发布命令见[部署文档](deploy/all-in-one/README.md#4-从源码构建)。
+
+### 源码开发运行
+
+本地开发实例需要 Docker Desktop、Node.js 24+、pnpm 11、Go 1.25+（较旧 Go 可通过 `GOTOOLCHAIN=auto` 自动取得项目工具链）、Python 3.9+ 和 Make。启动 Docker Desktop 后运行：
+
+```bash
+make local-up
+make local-credentials
+```
+
+浏览器打开 `http://127.0.0.1:14173`，使用第二条命令显示的本地管理员账号登录。新开发实例默认 `admin / admin123`；已有实例保留旧管理员和密码，不自动重置。PostgreSQL 和 Keycloak 数据会保留在本机 Docker volumes 中；固定版本构建的开源 MinIO、系统随机密钥、配置、日志、对象数据和 Workspace 保存在 `~/.local/share/agent-workspace`，不会写入仓库。常用管理命令：
+
+```bash
+make local-status
+make local-down
+```
+
+`local-down` 只停止服务，保留本地数据。启动入口构建固定版本的 Runtime 与 Linux Worker 镜像，检查五个 CLI 版本后启用显式本地 `runc` 模式；首次构建可能需要较长时间。管理员配置模型供应商并设置企业默认后，Session / Workflow 使用该组合执行。生产默认仍只允许 `runsc` 与 Registry RepoDigest，不自动降级。
+
+本地模式面向单用户可信本机：保留非 root 执行、只读 Rootfs、资源限制和单次凭证脱敏清理，Runtime 使用专用 Docker bridge；受管 CLI Connector、CLI Builder 和消息渠道暂不支持。它不提供生产公网网络隔离，也不作为 Production Conformance 或线上部署证据。详见[本地模式边界](docs/adr/0046-explicit-local-runc-profile.md)。
+
+## 服务器部署
 
 首次安装，在项目目录运行：
 

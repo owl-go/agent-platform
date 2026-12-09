@@ -8,6 +8,8 @@ AI Creation 的详细接口、状态、数据与验证设计见 `docs/technical/
 
 后端是两个 Go Kratos 进程：`cmd/api` 提供认证后的控制面，`cmd/worker` 领取会话回复、工作流 Run、定时触发和 MCP 测试。AI Creation 实现后，Worker 还会领取持久化的 Image Generation Record；图片供应商调用不在 API 请求生命周期内运行。Wire 只负责显式装配；所有运行配置来自严格校验的 YAML。
 
+可选[Docker Compose 部署](../../deploy/all-in-one/README.md)按 [ADR-0048](../adr/0048-separate-control-and-runtime-images.md)将上述进程与 Web、Keycloak、PostgreSQL、MinIO 放在同一受信任产品控制容器，不合并领域或数据库所有权；五个 Runtime Engine 保持在独立镜像。`authentication.internal_base_url` 只接受显式 HTTP loopback Origin，仅将当前公开 Issuer 的 discovery/JWKS 运输转到同容器服务；公开 Issuer 与 Token 校验不变。`worker.runtime_namespace` 为不同数据卷隔离 Warm Container 名称，省略时保持原命名；Compose 部署从宿主卷路径派生稳定值。公开前端 OIDC 配置启动时生成，不含服务密钥。
+
 当前实现包含以下限界上下文：
 
 - Account：OIDC 身份、Administrator 管理的 Registration Method、短期 Registration Attempt、本地 User 投影、Bootstrap Administrator 与可委派 Administrator、Resource Publisher、只读 Identity Group/成员关系同步、账号治理和隐私受限的 Governance Audit Event。
@@ -79,6 +81,8 @@ AI Creation 使用普通 Proto/HTTP API 管理 Image Model、Prompt Optimization
 - `GET /api/v1/workflows/{workflow_id}/workspace/download?path=...`：认证后流式下载 Workspace 文件。
 - Workspace HTTP API 只提供目录查看、文本预览和文件下载；Git Clone 由 `/api/v1/workflows/{workflow_id}/git-source` 设置入口完成。
 
+保存失败使用现有 Kratos Error 的 `reason`、公开 `message` 与 `X-Request-ID`：前端保留 `invalid_input` / `invalid_request_body` 的公开校验说明，其他供应商原始说明不进入通用提示。公共错误格式器被各保存入口复用，优先展示明确业务原因，并提供已知故障类别和恢复动作；未知原因如实标记，保留请求编号。生产 PostgreSQL Dialector 的错误转换同时保留 GORM 标准分类与原始 cause（包括 SQLSTATE 和约束名）；集成测试使用 API/Worker 的实际数据库连接工厂验证该行为。Model Provider Connection 的名称唯一约束在 GORM Adapter 中转换为领域名称冲突，新增与改名返回 HTTP 409 / `model_provider_name_conflict`；版本 CAS 失败继续返回 HTTP 412 / `version_conflict`。未识别的数据库错误保留内部 cause，不向 API 回传 SQL、约束内容或凭证。
+
 ## Secret
 
 Model Provider API Key、Workflow Secret 环境变量、MCP Secret、CLI App ID/App Secret/Token、Git HTTPS 密码/Token 和 Git SSH 私钥使用服务端数据密钥加密。读取 API 只返回 `configured` 或外部身份元数据，不返回明文，Administrator 也无权读取 User Connector Secret。Workflow SSH config 不是 Secret，但只接受无命令执行能力的连接字段；Git Clone 时与私钥一起物化到隔离的临时 HOME，私钥文件名匹配受限的 `IdentityFile`，并继续使用管理员固定的 `known_hosts`。执行时其他 Secret 物化为单次任务的 0600 文件，经公共 Entrypoint 或 Wrapper 导入；Runtime 输出、Event、结果和 Artifact 在持久化前使用精确值脱敏。
@@ -110,5 +114,7 @@ Product Analytics 使用追加式 Migration `000057_product_analytics.sql`。事
 Smart Assistant 受控发布使用追加式 Migration `000065_smart_assistant_controlled_publication.sql`：为 Assistant 保存当前版本的 Publication Validation，并将旧版不满足严格 Origin、正数每日上限和数据处理确认的 Share Configuration 全部撤销。Application 层只把当前版本的 passing validation 视为可服务状态；任何配置更新先使旧验证失效，开启和更新路径通过同一 Publication Check 检查配置、模型、FAQ、安全可检索知识、引用资源、Credits 和分享控制。Token 轮换只更换访问 secret，并把刚验证的配置结果绑定到新版本。当前分享默认允许自由提问，不提供自由提问开关或每日次数上限；历史配置字段仅兼容为 true/0，不参与发布校验或请求准入，已启用的分享无需重存或轮换 Token。Migration 000065 的历史撤销结果不自动恢复。Repository 的三十天发布统计只聚合 visitor conversation/turn 状态和 Credit Ledger，不读取或返回对话内容、FAQ、检索片段或访客身份。
 
 ## Connector Authorization 续期
+
+显式本地 Connector 执行按 [ADR-0049](../adr/0049-local-cli-connector-verification.md)装配，Migration 000088 添加独立的 `local_cli_connector_conformance` 和 Publication 的 `local_activation_pending` 初始化标记；000089 将 Worker 架构加入证据主键（bundle SHA-256 × 实际 Image ID × Worker 架构），旧无架构行失效。只有显式本地配置查询该表；生产继续只查询原始 runsc Conformance。验证不读取或生成 User Authorization，不回写不可变 Revision。API 对当前镜像投影验证目标，Worker 在物化和每次执行前独立复验。初始化标记只控制默认目录首次恢复，管理员显式变更清除它，seed 修订升级保留它；不改变 User-private 安装、授权、审批或历史快照所有权。
 
 Application 的 `ConnectorAuthorizationRenewal` 使用窄 Repository、Cipher 和供应商 Refresh port；Worker 装配当前飞书 OAuth Adapter，并通过独立分钟循环和渠道 Inbox 准入前检查调用。HTTP 不进入 GORM 事务，凭证明文只在 host 调用期间存在。Repository 负责 selected grant/owner/Installation/Publication 校验、会话 advisory lock、版本化保存及 Audit 原子性；API 手动刷新共享该锁，并在供应商调用前拒绝过期的 expected_version。没有自动扫码、账号切换或审批权限扩大。

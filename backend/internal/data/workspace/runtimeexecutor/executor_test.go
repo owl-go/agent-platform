@@ -303,6 +303,29 @@ type stubCLICredentialRepository struct {
 	runtimeDigest         string
 }
 
+type localCLICredentialRepository struct {
+	*stubCLICredentialRepository
+	localVerified bool
+}
+
+func (r *localCLICredentialRepository) HasLocalConnectorConformance(context.Context, string, string) (bool, error) {
+	return r.localVerified, nil
+}
+
+func TestLocalConnectorDoesNotTrustFrozenProductionEvidence(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	repo := &localCLICredentialRepository{stubCLICredentialRepository: &stubCLICredentialRepository{bundleVerified: true, runtimeVerified: true}}
+	executor := &Executor{cliCredentials: repo, config: platformconfig.Config{Sandbox: platformconfig.SandboxConfig{Profile: "local", Runtime: "runc"}}}
+	snapshot := domain.CLIConnectorSnapshot{ID: "connector-1", BundleSHA256: strings.Repeat("b", 64), RuntimeDigests: []string{digest}}
+	if verified, err := executor.cliConnectorRuntimeVerified(t.Context(), snapshot, digest); err != nil || verified {
+		t.Fatalf("production snapshot trusted: %v %v", verified, err)
+	}
+	repo.localVerified = true
+	if verified, err := executor.cliConnectorRuntimeVerified(t.Context(), snapshot, digest); err != nil || !verified {
+		t.Fatalf("local evidence unavailable: %v %v", verified, err)
+	}
+}
+
 func (repository *stubCLICredentialRepository) ValidateConnectorPackageCLIInvocation(context.Context, string, string, string, string) error {
 	return nil
 }
@@ -942,6 +965,29 @@ func TestExecuteAnonymousStageProducesTerminalAuditRecord(t *testing.T) {
 	}
 	if len(result.ExpertStages) != 1 || result.ExpertStages[0].State != "succeeded" || result.ExpertStages[0].Position != 1 || result.ExpertStages[0].Total != 1 {
 		t.Fatalf("anonymous terminal stage = %#v", result.ExpertStages)
+	}
+}
+
+func TestExecuteUsesAuthoritativeMarkdownWithoutDisplayOrLegacyGuidance(t *testing.T) {
+	executor, job, _ := newTeamTestExecutor(t)
+	job.Snapshot.ExpertTeam = nil
+	var expert domain.ExpertSnapshot
+	if err := json.Unmarshal([]byte(`{"id":"expert","name":"Reviewer","guidance":"# Rules\n\nPreserve **Markdown**.\n","introduction":"DISPLAY_ONLY","core_capability":"STALE_FORM"}`), &expert); err != nil {
+		t.Fatal(err)
+	}
+	job.Snapshot.Expert = &expert
+	executor.checkout = func(context.Context, string) (runtimeLease, error) { return &recordingLease{}, nil }
+	executor.newAdapter = func(_ domain.RuntimeEngine, _ cliadapter.Config) (agentruntime.Adapter, error) {
+		return &recordingAdapter{execute: func(_ context.Context, request agentruntime.ExecuteRequest, events agentruntime.EventSink) (agentruntime.Result, error) {
+			if !strings.Contains(request.Instruction, "# Rules\n\nPreserve **Markdown**.\n") || strings.Contains(request.Instruction, "DISPLAY_ONLY") || strings.Contains(request.Instruction, "STALE_FORM") {
+				t.Fatalf("instruction=%q", request.Instruction)
+			}
+			publishSuccessfulRuntime(t, events, request.RunID, "done")
+			return agentruntime.Result{FinalMessage: "done"}, nil
+		}}, nil
+	}
+	if _, err := executor.Execute(context.Background(), job, &recordingProgress{}); err != nil {
+		t.Fatal(err)
 	}
 }
 

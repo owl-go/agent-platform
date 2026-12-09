@@ -2,6 +2,12 @@
 
 状态：从仓库目录分发完整无凭据资源，通过 API/Worker 现有启动入口自动初始化。目录原版沿用现有默认资源权限；初始化不代表外部供应商、模型引擎或当前 Linux Worker 已通过验收。
 
+## 专家资源包
+
+平台专家与专家团共用 `experts/<key>/.plugin/plugin.json`，定义位于 `agents/`，可选包内技能位于 `skills/`，头像位于 `avatars/`。新增子目录自动发现，旧 `expert.json` 原件格式明确拒绝。严格 schema、安全、修订和执行边界见[资源包技术契约](portable-experts.md)。
+
+加载先冻结和验证完整 Catalog，再沿用事务锁、稳定 Key、版本/摘要账本和 Bootstrap Administrator 归属。默认原件不可修改，升级保留身份及历史内容，保护已有自建资源，移除目录不删除数据库资源；目录初始化不授予账号授权或 Conformance。
+
 ## 分发内容
 
 正式资源的权威来源为顶层 `connectors/`、`skills/`、`experts/`。根 `resources.json` 仅记录 Catalog 版本 `1.0.0`，不列举资源；新增子目录自动发现，无需修改中心清单。当前内容来自已有 Platform Experts/Skills 和有效 Connector Publications 的无凭据导出，只保留定义，不分发账号、User Installation/Authorization、模型连接、凭据或原环境 Conformance 记录。
@@ -10,11 +16,11 @@
 |---|---|---|
 | `connectors/<source>/package/` | metadata、图标、恰好一个模式 manifest、伴随 Skills、CLI bundle | source + package version + 规范化 SHA-256 |
 | `skills/<name>/` | SKILL.md、资源、resource.json | resource.json 的 key / version |
-| `experts/<name>/expert.json` | 完整结构化指导、图标、Skill Keys | key / version |
+| `experts/<name>/.plugin/plugin.json` | 专家或独立团队、Markdown 指引、profile、资源声明 | id / version / SHA-256 |
 
 纯包目录也支持直接放在 `connectors/<source>/`；存在 `package/` 时仅该子目录进入安装包，旁边的构建工具不会混入。`scripts/connectors/` 是构建、测试与发布工具，**不参与扫描**。构建并验证真实包后更新正式目录；同 source 别名目录拒绝导入，避免将脚本副本或测试包重复加入目录。
 
-- 8 个 Expert：旅行计划与行程规划师、UI设计师、产品管理专家、亚马逊广告投放执行专家、亚马逊listing 文案优化大师、跨境电商专家、跨境运营专家、AI 工作流架构师。保留图标、简介、完整结构化指导以及旅行专家的 Skill 绑定；原部署 UUID 转为稳定 Skill Key。
+- 8 个 Expert：旅行计划与行程规划师、UI设计师、产品管理专家、亚马逊广告投放执行专家、亚马逊listing 文案优化大师、跨境电商专家、跨境运营专家、AI 工作流架构师。保留图标、简介、完整 Markdown 指引以及旅行专家的 Skill 绑定；原部署 UUID 转为稳定 Skill Key。
 - 9 个附加 Skill：旅行规划与行程安排、前端设计、grill-me、腾讯会议、腾讯问卷、PPT 一键生成大师、PDF图片文字提取、周报生成助手、PDF 文档处理。目录保留所引用的脚本和参考文档；个人下载来源 `_skillhub_meta.json` 不分发，机器路径使用通用占位符。
 - 3 个创建 Skill：继续复用 `internal/systemskills` 的 `Create Skill`、`Create Expert`、`Create Connector`，共 12 个 Skill。
 
@@ -22,7 +28,7 @@
 |---|---|---|
 | feishu | CLI | 1.0.96 |
 | dingtalk | CLI | 1.0.64 |
-| wecom | CLI | 1.4.2 |
+| wecom | CLI | 1.4.3 |
 | notion | CLI | 0.23.15 |
 | teambition | CLI | 0.3.7 |
 | modao | CLI | 0.1.1 |
@@ -66,5 +72,7 @@ Connector Publication 已存在但不属于当前默认初始化时，保留其�
 9 个 MCP 发布定义为 available，仍须遵守既有用户安装、配置、测试与授权边界；外部服务可用性另验。11 个 CLI 发布初始状态为 disabled，不生成用户安装、授权、审批或 Conformance 记录。
 
 CLI 发布服务在结构校验之外查询当前数据库的 exact Bundle SHA-256 × Runtime RepoDigest Conformance。没有真实通过记录就拒绝发布。各 `scripts/connectors/<source>/README.md` 与发布脚本描述当前 source build → Worker Linux + runsc 验证 → Stage/Publish 路径；从 `main_temp` 部署候选版本后在受控主机执行，使用本安装的私有配置及证据目录。不能把原部署的证据行、Runtime 可用状态或用户凭据复制过来使包可用。
+
+显式个人本地 `local/runc` 的独立验证及恢复按 [ADR-0049](../adr/0049-local-cli-connector-verification.md)。Worker 对受管理的现成 CLI bundle 自动执行无网络、无凭据启动验证，绑定当前实际 Image ID；只恢复仍有 `local_activation_pending` 的默认 Publication，保留管理员明确停用。Migration 000088 只为未改动的 `disabled/version=1` 默认 CLI 回填该标记，后续 seed 升级保留它，管理员发布或停用则清除；新默认 CLI 初始化时设置该标记。生产永不查询本地证据表。目录可安装后仍须 User 自己授权，启动验证不证明企业业务 API 可用。
 
 变更目录包时增加对应资源版本，执行 `make resources-check`、PostgreSQL 初始化/并发/升级/冲突/失败测试和后端门禁。包摘要自动从规范化内容计算。供应商授权、Linux + gVisor、精确 Runtime Digest 及全新服务器部署仍需独立证据。
